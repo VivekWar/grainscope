@@ -1,0 +1,1482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GrainScope — Steel microscopy report</title>
+<style>
+  :root {
+    --bg: #f3f5f4;
+    --surface: #ffffff;
+    --surface-sub: #edf1f0;
+    --stage: #12181a;
+    --ink: #141c1f;
+    --ink-2: #404e53;
+    --ink-3: #57666b;
+    --line: #d4dcda;
+    --line-soft: #e6eceb;
+    --teal: #0f766e;
+    --teal-hover: #0b5a54;
+    --teal-soft: #e6f2f0;
+    --teal-border: #9ac9c3;
+    --teal-swatch: #14b8a6;
+    --coral: #dc5b4c;
+    --coral-ink: #a3382c;
+    --amber: #d48a1e;
+    --amber-bg: #fbf3e6;
+    --amber-ink: #804d0c;
+    --amber-line: #e4cfa9;
+    --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --radius: 4px;
+  }
+
+  *, *::before, *::after {
+    box-sizing: border-box;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  button:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid var(--teal);
+    outline-offset: -2px;
+  }
+
+  [hidden] {
+    display: none !important;
+  }
+
+  .num {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .app {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Header / instrument summary strip */
+  .topbar {
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+    padding: 10px 18px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 24px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .mark {
+    width: 22px;
+    height: 22px;
+    flex: 0 0 auto;
+    display: block;
+  }
+
+  .brand-text {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 6px 9px;
+    min-width: 0;
+  }
+
+  .brand-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+    color: var(--ink);
+  }
+
+  .brand-sub {
+    color: var(--ink-3);
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .brand-sep {
+    color: var(--line);
+    user-select: none;
+  }
+
+  .model-tag {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--teal);
+    background: var(--teal-soft);
+    border: 1px solid var(--teal-border);
+    border-radius: 3px;
+    padding: 1px 6px;
+    max-width: 280px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .summary-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 0;
+  }
+
+  .sum-item {
+    display: flex;
+    flex-direction: column;
+    padding: 0 14px;
+    border-left: 1px solid var(--line-soft);
+  }
+
+  .sum-item:first-child {
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .sum-item:last-child {
+    padding-right: 0;
+  }
+
+  .sum-label {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--ink-3);
+    white-space: nowrap;
+  }
+
+  .sum-value-row {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    white-space: nowrap;
+  }
+
+  .sum-value {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 14px;
+    font-weight: 650;
+    color: var(--ink);
+  }
+
+  .sum-note {
+    font-size: 11px;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .delta {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .delta-pos { color: var(--teal); }
+  .delta-neg { color: var(--coral-ink); }
+  .delta-flat { color: var(--ink-3); }
+
+  /* Error banner */
+  .fatal {
+    margin: 24px auto;
+    max-width: 560px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--coral);
+    border-radius: var(--radius);
+    padding: 16px 18px;
+  }
+
+  .fatal h2 {
+    margin: 0 0 6px;
+    font-size: 14px;
+    font-weight: 650;
+  }
+
+  .fatal p {
+    margin: 0;
+    color: var(--ink-2);
+    font-size: 12.5px;
+  }
+
+  /* Main layout: viewer prioritized left, slim rail right */
+  .workspace {
+    flex: 1 1 auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 268px;
+    gap: 14px;
+    padding: 14px 18px 18px;
+    align-items: start;
+    max-width: 1680px;
+    width: 100%;
+    margin: 0 auto;
+  }
+
+  /* Specimen viewer panel */
+  .viewer-panel {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .viewer-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 0 12px;
+    min-height: 42px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+  }
+
+  .tabs {
+    display: flex;
+    align-items: stretch;
+    gap: 2px;
+    align-self: stretch;
+  }
+
+  .tab {
+    position: relative;
+    padding: 10px 11px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--ink-2);
+    border-bottom: 2px solid transparent;
+    transition: color 0.12s ease, border-color 0.12s ease;
+    white-space: nowrap;
+  }
+
+  .tab:hover {
+    color: var(--ink);
+  }
+
+  .tab[aria-selected="true"] {
+    color: var(--teal);
+    font-weight: 600;
+    border-bottom-color: var(--teal);
+  }
+
+  .viewer-controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 0;
+    min-width: 0;
+  }
+
+  .specimen-id-head {
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+    min-width: 0;
+    max-width: 300px;
+  }
+
+  .cur-id {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    font-weight: 650;
+    color: var(--ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .cur-group {
+    font-size: 11.5px;
+    color: var(--ink-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .nav-group {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
+  }
+
+  .nav-btn {
+    width: 26px;
+    height: 26px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    background: var(--surface);
+    color: var(--ink-2);
+    font-size: 13px;
+    line-height: 1;
+  }
+
+  .nav-btn:hover:not(:disabled) {
+    border-color: var(--teal);
+    color: var(--teal);
+    background: var(--teal-soft);
+  }
+
+  .nav-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+
+  .pos-counter {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 11px;
+    color: var(--ink-3);
+    padding: 0 4px;
+    white-space: nowrap;
+  }
+
+  /* Optical stage */
+  .stage {
+    background: var(--stage);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 10px;
+    position: relative;
+    min-height: 240px;
+  }
+
+  .stage-img {
+    display: block;
+    width: min(100%, max(320px, calc((100vh - 244px) * 645 / 482)));
+    height: auto;
+    aspect-ratio: 645 / 482;
+    object-fit: contain;
+    background: #0d1214;
+    border: 1px solid #263135;
+  }
+
+  .stage-msg {
+    color: #c8d2d5;
+    font-size: 12.5px;
+    text-align: center;
+    padding: 36px 18px;
+    max-width: 420px;
+  }
+
+  /* Legend & flags bar */
+  .stage-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    padding: 7px 12px;
+    background: var(--surface-sub);
+    border-top: 1px solid var(--line-soft);
+    border-bottom: 1px solid var(--line);
+    min-height: 33px;
+    font-size: 11.5px;
+    color: var(--ink-2);
+  }
+
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+  }
+
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+
+  .swatch {
+    width: 11px;
+    height: 11px;
+    border-radius: 2px;
+    display: inline-block;
+    flex: 0 0 auto;
+  }
+
+  .swatch-teal { background: var(--teal-swatch); }
+  .swatch-coral { background: var(--coral); }
+  .swatch-amber { background: var(--amber); }
+
+  .swatch-outline {
+    background: transparent;
+    border: 2px solid var(--teal-swatch);
+  }
+
+  .foot-right {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+  }
+
+  .flags {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .flag-pill {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 500;
+    padding: 1px 6px;
+    border-radius: 3px;
+    background: var(--amber-bg);
+    color: var(--amber-ink);
+    border: 1px solid var(--amber-line);
+    white-space: nowrap;
+  }
+
+  .dims-meta {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-3);
+    white-space: nowrap;
+  }
+
+  /* Current sample measurements */
+  .metrics {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    background: var(--surface);
+  }
+
+  .metric {
+    padding: 8px 12px 9px;
+    border-left: 1px solid var(--line-soft);
+    min-width: 0;
+  }
+
+  .metric:first-child {
+    border-left: 0;
+  }
+
+  .metric-label {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.055em;
+    color: var(--ink-3);
+    margin-bottom: 3px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .metric-val {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 16px;
+    font-weight: 650;
+    color: var(--ink);
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+
+  .metric-sub {
+    margin-top: 2px;
+    font-size: 10.5px;
+    color: var(--ink-3);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Slim selectable sample rail */
+  .rail {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow: hidden;
+    position: sticky;
+    top: 14px;
+    max-height: calc(100vh - 86px);
+  }
+
+  .rail-head {
+    padding: 9px 10px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .rail-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .rail-title {
+    margin: 0;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--ink-2);
+  }
+
+  .kbd-hint {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--ink-3);
+  }
+
+  .sort-bar {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    overflow: hidden;
+    background: var(--surface-sub);
+  }
+
+  .sort-btn {
+    padding: 5px 4px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--ink-2);
+    border-left: 1px solid var(--line);
+    white-space: nowrap;
+    text-align: center;
+    transition: background 0.12s ease, color 0.12s ease;
+  }
+
+  .sort-btn:first-child {
+    border-left: 0;
+  }
+
+  .sort-btn:hover {
+    color: var(--ink);
+    background: #e3eae8;
+  }
+
+  .sort-btn[aria-pressed="true"] {
+    background: var(--teal);
+    color: #ffffff;
+    font-weight: 600;
+  }
+
+  .sample-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    flex: 1 1 auto;
+    overscroll-behavior: contain;
+  }
+
+  .sample-item {
+    border-bottom: 1px solid var(--line-soft);
+  }
+
+  .sample-item:last-child {
+    border-bottom: 0;
+  }
+
+  .sample-btn {
+    width: 100%;
+    text-align: left;
+    padding: 8px 11px 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    border-left: 3px solid transparent;
+    transition: background 0.1s ease;
+  }
+
+  .sample-btn:hover {
+    background: var(--surface-sub);
+  }
+
+  .sample-btn[aria-current="true"] {
+    background: var(--teal-soft);
+    border-left-color: var(--teal);
+  }
+
+  .sample-row-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .sample-id-wrap {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .sample-id {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sample-btn[aria-current="true"] .sample-id {
+    color: var(--teal-hover);
+  }
+
+  .flag-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--amber);
+    flex: 0 0 auto;
+  }
+
+  .sample-primary {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 11.5px;
+    font-weight: 650;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+
+  .sample-row-sub {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--ink-3);
+  }
+
+  .sample-group {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sample-meta {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 10.5px;
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+
+  .rail-empty {
+    padding: 18px 12px;
+    font-size: 12px;
+    color: var(--ink-3);
+    text-align: center;
+  }
+
+  /* Responsive */
+  @media (max-width: 960px) {
+    .workspace {
+      grid-template-columns: 1fr;
+      padding: 12px 14px 18px;
+    }
+
+    .rail {
+      position: static;
+      max-height: 360px;
+    }
+
+    .stage-img {
+      width: min(100%, calc(68vh * 645 / 482));
+    }
+
+    .metrics {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .metric:nth-child(4) {
+      border-left: 0;
+    }
+
+    .metric:nth-child(n+4) {
+      border-top: 1px solid var(--line-soft);
+    }
+  }
+
+  @media (max-width: 600px) {
+    .topbar {
+      padding: 10px 12px;
+    }
+
+    .summary-strip {
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px 12px;
+      padding-top: 8px;
+      border-top: 1px solid var(--line-soft);
+    }
+
+    .sum-item {
+      padding: 0;
+      border-left: 0;
+    }
+
+    .workspace {
+      padding: 10px 10px 16px;
+      gap: 10px;
+    }
+
+    .viewer-head {
+      padding: 0 8px;
+      gap: 0;
+    }
+
+    .tabs {
+      width: 100%;
+      border-bottom: 1px solid var(--line-soft);
+      overflow-x: auto;
+    }
+
+    .tab {
+      flex: 1 0 auto;
+      text-align: center;
+      padding: 9px 8px;
+    }
+
+    .viewer-controls {
+      width: 100%;
+      justify-content: space-between;
+    }
+
+    .stage {
+      padding: 6px;
+    }
+
+    .metrics {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .metric:nth-child(4) {
+      border-left: 1px solid var(--line-soft);
+    }
+
+    .metric:nth-child(odd) {
+      border-left: 0;
+    }
+
+    .metric:nth-child(n+3) {
+      border-top: 1px solid var(--line-soft);
+    }
+  }
+
+  @media print {
+    body { background: #fff; }
+    .rail, .nav-group, .kbd-hint { display: none; }
+    .workspace { grid-template-columns: 1fr; padding: 8px 0; }
+    .viewer-panel { border-color: #999; }
+    .stage { background: #fff; border-top: 1px solid #ccc; border-bottom: 1px solid #ccc; }
+    .stage-img { max-height: none; border-color: #ccc; }
+  }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <header class="topbar">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="2" y="2" width="20" height="20" rx="2" fill="none" stroke="#141c1f" stroke-width="1.6"/>
+        <path d="M2 12 L9 9 L14 2 M9 9 L11 16 L22 14 M11 16 L7 22 M14 10 L22 8" fill="none" stroke="#0f766e" stroke-width="1.5" stroke-linejoin="round"/>
+        <circle cx="9" cy="9" r="1.4" fill="#141c1f"/>
+        <circle cx="11" cy="16" r="1.4" fill="#141c1f"/>
+      </svg>
+      <div class="brand-text">
+        <h1 class="brand-title">GrainScope</h1>
+        <span class="brand-sep" aria-hidden="true">/</span>
+        <span class="brand-sub">Steel microscopy</span>
+        <span class="model-tag" id="model-tag" title="">—</span>
+      </div>
+    </div>
+
+    <div class="summary-strip" aria-label="Aggregate metrics">
+      <div class="sum-item">
+        <span class="sum-label">Test images</span>
+        <div class="sum-value-row">
+          <span class="sum-value" id="sum-n">—</span>
+          <span class="sum-note" id="sum-groups">—</span>
+        </div>
+      </div>
+      <div class="sum-item">
+        <span class="sum-label">Mean Dice</span>
+        <div class="sum-value-row">
+          <span class="sum-value" id="sum-dice">—</span>
+          <span class="delta delta-flat" id="sum-delta"></span>
+        </div>
+      </div>
+      <div class="sum-item">
+        <span class="sum-label">Mean IoU</span>
+        <div class="sum-value-row">
+          <span class="sum-value" id="sum-iou">—</span>
+        </div>
+      </div>
+      <div class="sum-item">
+        <span class="sum-label" id="baseline-name">Baseline Dice</span>
+        <div class="sum-value-row">
+          <span class="sum-value" id="sum-baseline">—</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace" id="workspace">
+    <section class="viewer-panel" aria-label="Specimen viewer">
+      <div class="viewer-head">
+        <div class="tabs" role="tablist" aria-label="Image view">
+          <button type="button" class="tab" role="tab" id="tab-raw" data-view="raw" aria-selected="true" aria-controls="stage-panel">Original</button>
+          <button type="button" class="tab" role="tab" id="tab-pred" data-view="pred" aria-selected="false" aria-controls="stage-panel">Prediction</button>
+          <button type="button" class="tab" role="tab" id="tab-truth" data-view="truth" aria-selected="false" aria-controls="stage-panel">Reference</button>
+          <button type="button" class="tab" role="tab" id="tab-errors" data-view="errors" aria-selected="false" aria-controls="stage-panel">Errors</button>
+        </div>
+
+        <div class="viewer-controls">
+          <div class="specimen-id-head">
+            <span class="cur-id" id="cur-id">—</span>
+            <span class="cur-group" id="cur-group"></span>
+          </div>
+          <div class="nav-group">
+            <button type="button" class="nav-btn" id="btn-prev" aria-label="Previous sample" title="Previous sample (Left arrow)">&#8592;</button>
+            <span class="pos-counter" id="pos-counter">0 / 0</span>
+            <button type="button" class="nav-btn" id="btn-next" aria-label="Next sample" title="Next sample (Right arrow)">&#8594;</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="stage" id="stage-panel" role="tabpanel" aria-labelledby="tab-raw">
+        <img class="stage-img" id="stage-img" width="645" height="482" alt="">
+        <div class="stage-msg" id="stage-msg" hidden></div>
+      </div>
+
+      <div class="stage-foot">
+        <div class="legend" id="legend"></div>
+        <div class="foot-right">
+          <div class="flags" id="cur-flags"></div>
+          <span class="dims-meta">645 &times; 482 px</span>
+        </div>
+      </div>
+
+      <div class="metrics" aria-label="Selected sample measurements">
+        <div class="metric">
+          <div class="metric-label">Dice</div>
+          <div class="metric-val" id="m-dice">—</div>
+          <div class="metric-sub" id="m-dice-sub">—</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">IoU</div>
+          <div class="metric-val" id="m-iou">—</div>
+          <div class="metric-sub">Jaccard index</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Foreground</div>
+          <div class="metric-val" id="m-area">—</div>
+          <div class="metric-sub">Area fraction</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label" title="8-connected mask components, including those touching the frame edge">Regions</div>
+          <div class="metric-val" id="m-count">—</div>
+          <div class="metric-sub" id="m-count-sub">Connected regions</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Median &Oslash;</div>
+          <div class="metric-val" id="m-diam">—</div>
+          <div class="metric-sub" id="m-diam-sub">Interior (px)</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Uncertainty</div>
+          <div class="metric-val" id="m-unc">—</div>
+          <div class="metric-sub">Review priority</div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="rail" aria-label="Sample list">
+      <div class="rail-head">
+        <div class="rail-title-row">
+          <h2 class="rail-title" id="rail-title">Samples</h2>
+          <span class="kbd-hint" aria-hidden="true">&#8592; &#8594; navigate</span>
+        </div>
+        <div class="sort-bar" role="group" aria-label="Sort samples">
+          <button type="button" class="sort-btn" data-sort="uncertainty" aria-pressed="true">Uncertainty</button>
+          <button type="button" class="sort-btn" data-sort="dice" aria-pressed="false">Lowest Dice</button>
+          <button type="button" class="sort-btn" data-sort="id" aria-pressed="false">ID</button>
+        </div>
+      </div>
+      <ul class="sample-list" id="sample-list"></ul>
+    </aside>
+  </main>
+
+  <div class="sr-only" id="live-status" aria-live="polite"></div>
+</div>
+
+<script type="application/json" id="data">__REPORT_JSON__</script>
+<script>
+(function () {
+  "use strict";
+
+  var VIEW_META = {
+    raw:    { label: "Original",   tabId: "tab-raw" },
+    pred:   { label: "Prediction", tabId: "tab-pred" },
+    truth:  { label: "Reference",  tabId: "tab-truth" },
+    errors: { label: "Errors",     tabId: "tab-errors" }
+  };
+
+  function el(id) {
+    return document.getElementById(id);
+  }
+
+  function clearNode(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function isFiniteNum(v) {
+    return typeof v === "number" && Number.isFinite(v);
+  }
+
+  function fmtNum(v, digits) {
+    return isFiniteNum(v) ? v.toFixed(digits) : "\u2014";
+  }
+
+  function fmtPct(v, digits) {
+    return isFiniteNum(v) ? (v * 100).toFixed(digits) + "%" : "\u2014";
+  }
+
+  function fmtInt(v) {
+    return isFiniteNum(v) ? Math.round(v).toLocaleString() : "\u2014";
+  }
+
+  function fmtDelta(a, b) {
+    if (!isFiniteNum(a) || !isFiniteNum(b)) return { text: "", cls: "delta delta-flat" };
+    var d = a - b;
+    if (Math.abs(d) < 0.0005) return { text: "0.000 vs base", cls: "delta delta-flat" };
+    return {
+      text: (d > 0 ? "+" : "") + d.toFixed(3) + " vs base",
+      cls: "delta " + (d > 0 ? "delta-pos" : "delta-neg")
+    };
+  }
+
+  function cmpNatural(a, b) {
+    return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
+  }
+
+  function safeFlags(s) {
+    return Array.isArray(s.flags) ? s.flags.filter(function (f) { return typeof f === "string" && f.length > 0; }) : [];
+  }
+
+  function showFatal(title, detail) {
+    var ws = el("workspace");
+    clearNode(ws);
+    ws.style.display = "block";
+    var box = document.createElement("div");
+    box.className = "fatal";
+    var h = document.createElement("h2");
+    h.textContent = title;
+    var p = document.createElement("p");
+    p.textContent = detail;
+    box.appendChild(h);
+    box.appendChild(p);
+    ws.appendChild(box);
+  }
+
+  var rawText = (el("data") && el("data").textContent) || "";
+  var data;
+  try {
+    data = JSON.parse(rawText);
+  } catch (err) {
+    showFatal("Report data unavailable", "Embedded JSON payload could not be parsed.");
+    return;
+  }
+
+  if (!data || typeof data !== "object" || !data.summary || !Array.isArray(data.samples)) {
+    showFatal("Invalid report schema", "Expected object containing model, summary, and samples.");
+    return;
+  }
+
+  var summary = data.summary;
+  var samples = data.samples.slice();
+
+  // Populate header
+  var modelText = typeof data.model === "string" && data.model.length > 0 ? data.model : "Unknown model";
+  var modelTag = el("model-tag");
+  modelTag.textContent = modelText;
+  modelTag.title = modelText;
+
+  var nCount = isFiniteNum(summary.n) ? Math.round(summary.n) : samples.length;
+  var gCount = isFiniteNum(summary.groups) ? Math.round(summary.groups) : 0;
+  el("sum-n").textContent = nCount.toLocaleString();
+  el("sum-groups").textContent = gCount.toLocaleString() + (gCount === 1 ? " specimen" : " specimens");
+  el("sum-dice").textContent = fmtNum(summary.dice, 3);
+  el("sum-iou").textContent = fmtNum(summary.iou, 3);
+  el("baseline-name").textContent = summary.baseline === "local" ? "Local Otsu Dice" : "Otsu Dice";
+  el("sum-baseline").textContent = fmtNum(summary.baseline_dice, 3);
+
+  var aggDelta = fmtDelta(summary.dice, summary.baseline_dice);
+  var sumDeltaEl = el("sum-delta");
+  sumDeltaEl.textContent = aggDelta.text;
+  sumDeltaEl.className = aggDelta.cls;
+
+  el("rail-title").textContent = "Samples (" + samples.length + ")";
+
+  // State
+  var state = {
+    sort: "uncertainty",
+    view: "raw",
+    sorted: [],
+    selectedId: null
+  };
+
+  function sortSamples(mode) {
+    var list = samples.slice();
+    list.sort(function (a, b) {
+      if (mode === "uncertainty") {
+        var ua = isFiniteNum(a.uncertainty) ? a.uncertainty : -Infinity;
+        var ub = isFiniteNum(b.uncertainty) ? b.uncertainty : -Infinity;
+        if (ub !== ua) return ub - ua;
+        var da = isFiniteNum(a.dice) ? a.dice : Infinity;
+        var db = isFiniteNum(b.dice) ? b.dice : Infinity;
+        if (da !== db) return da - db;
+        return cmpNatural(a.id, b.id);
+      }
+      if (mode === "dice") {
+        var la = isFiniteNum(a.dice) ? a.dice : Infinity;
+        var lb = isFiniteNum(b.dice) ? b.dice : Infinity;
+        if (la !== lb) return la - lb;
+        var u2a = isFiniteNum(a.uncertainty) ? a.uncertainty : -Infinity;
+        var u2b = isFiniteNum(b.uncertainty) ? b.uncertainty : -Infinity;
+        if (u2b !== u2a) return u2b - u2a;
+        return cmpNatural(a.id, b.id);
+      }
+      return cmpNatural(a.id, b.id);
+    });
+    return list;
+  }
+
+  function currentIndex() {
+    if (state.selectedId === null) return -1;
+    for (var i = 0; i < state.sorted.length; i++) {
+      if (state.sorted[i].id === state.selectedId) return i;
+    }
+    return -1;
+  }
+
+  function addLegendItem(parent, text, swatchClass) {
+    var item = document.createElement("span");
+    item.className = "legend-item";
+    if (swatchClass) {
+      var sw = document.createElement("span");
+      sw.className = "swatch " + swatchClass;
+      sw.setAttribute("aria-hidden", "true");
+      item.appendChild(sw);
+    }
+    var txt = document.createElement("span");
+    txt.textContent = text;
+    item.appendChild(txt);
+    parent.appendChild(item);
+  }
+
+  function renderLegend() {
+    var leg = el("legend");
+    clearNode(leg);
+    if (state.view === "raw") {
+      addLegendItem(leg, "Original grayscale image");
+    } else if (state.view === "pred") {
+      addLegendItem(leg, "Predicted outline", "swatch-outline");
+    } else if (state.view === "truth") {
+      addLegendItem(leg, "Reference annotation");
+    } else if (state.view === "errors") {
+      addLegendItem(leg, "False positive", "swatch-coral");
+      addLegendItem(leg, "False negative", "swatch-amber");
+    }
+  }
+
+  function preloadSample(sample) {
+    if (!sample) return;
+    var keys = ["raw", "pred", "truth", "errors"];
+    for (var i = 0; i < keys.length; i++) {
+      var url = sample[keys[i]];
+      if (keys[i] !== state.view && typeof url === "string" && url.length > 0) {
+        var pre = new Image();
+        pre.src = url;
+      }
+    }
+  }
+
+  var stageImg = el("stage-img");
+  var stageMsg = el("stage-msg");
+
+  stageImg.addEventListener("error", function () {
+    stageImg.hidden = true;
+    stageMsg.hidden = false;
+    var idx = currentIndex();
+    var s = idx >= 0 ? state.sorted[idx] : null;
+    var url = s ? s[state.view] : "";
+    stageMsg.textContent = "Image could not be loaded" + (url ? " (" + url + ")." : ".");
+  });
+
+  stageImg.addEventListener("load", function () {
+    stageMsg.hidden = true;
+    stageImg.hidden = false;
+  });
+
+  function renderImage(sample) {
+    var meta = VIEW_META[state.view];
+    el("stage-panel").setAttribute("aria-labelledby", meta.tabId);
+
+    if (!sample) {
+      stageImg.removeAttribute("src");
+      stageImg.hidden = true;
+      stageMsg.hidden = false;
+      stageMsg.textContent = "No samples included in this report.";
+      return;
+    }
+
+    var url = sample[state.view];
+    if (typeof url !== "string" || url.length === 0) {
+      stageImg.removeAttribute("src");
+      stageImg.hidden = true;
+      stageMsg.hidden = false;
+      stageMsg.textContent = "No " + meta.label.toLowerCase() + " image provided for " + sample.id + ".";
+      return;
+    }
+
+    stageImg.alt = meta.label + " view for sample " + sample.id + (sample.group ? ", group " + sample.group : "");
+    if (stageImg.getAttribute("src") !== url) {
+      stageMsg.hidden = true;
+      stageImg.hidden = false;
+      stageImg.setAttribute("src", url);
+    } else if (stageImg.complete && stageImg.naturalWidth > 0) {
+      stageMsg.hidden = true;
+      stageImg.hidden = false;
+    }
+    preloadSample(sample);
+  }
+
+  function renderSampleDetail() {
+    var idx = currentIndex();
+    var sample = idx >= 0 ? state.sorted[idx] : null;
+    var total = state.sorted.length;
+
+    el("btn-prev").disabled = idx <= 0;
+    el("btn-next").disabled = idx < 0 || idx >= total - 1;
+    el("pos-counter").textContent = (idx >= 0 ? idx + 1 : 0) + " / " + total;
+
+    renderLegend();
+    renderImage(sample);
+
+    var flagsWrap = el("cur-flags");
+    clearNode(flagsWrap);
+
+    if (!sample) {
+      el("cur-id").textContent = "\u2014";
+      el("cur-group").textContent = "";
+      el("m-dice").textContent = "\u2014";
+      el("m-dice-sub").textContent = "\u2014";
+      el("m-dice-sub").className = "metric-sub";
+      el("m-iou").textContent = "\u2014";
+      el("m-area").textContent = "\u2014";
+      el("m-count").textContent = "\u2014";
+      el("m-diam").textContent = "\u2014";
+      el("m-diam-sub").textContent = "Interior (px)";
+      el("m-unc").textContent = "\u2014";
+      return;
+    }
+
+    el("cur-id").textContent = String(sample.id);
+    el("cur-group").textContent = sample.group ? String(sample.group) : "";
+
+    var flags = safeFlags(sample);
+    for (var i = 0; i < flags.length; i++) {
+      var pill = document.createElement("span");
+      pill.className = "flag-pill";
+      pill.textContent = flags[i];
+      flagsWrap.appendChild(pill);
+    }
+
+    el("m-dice").textContent = fmtNum(sample.dice, 3);
+    var sd = fmtDelta(sample.dice, sample[summary.baseline + "_dice"]);
+    var dSub = el("m-dice-sub");
+    dSub.textContent = sd.text || "Baseline unavailable";
+    dSub.className = "metric-sub" + (sd.cls === "delta delta-pos" ? " delta-pos" : sd.cls === "delta delta-neg" ? " delta-neg" : "");
+
+    el("m-iou").textContent = fmtNum(sample.iou, 3);
+    el("m-area").textContent = fmtPct(sample.area_fraction, 1);
+    el("m-count").textContent = fmtInt(sample.count);
+    el("m-count-sub").textContent = fmtInt(sample.screened_count) + " ≥ " + sample.cutoff_px + " px²";
+
+    if (isFiniteNum(sample.median_diameter_px)) {
+      el("m-diam").textContent = sample.median_diameter_px.toFixed(1) + " px";
+      el("m-diam-sub").textContent = "Interior (px)";
+    } else {
+      el("m-diam").textContent = "\u2014";
+      el("m-diam-sub").textContent = "No interior regions";
+    }
+
+    el("m-unc").textContent = fmtNum(sample.uncertainty, 3);
+
+    el("live-status").textContent =
+      "Sample " + (idx + 1) + " of " + total + ": " + sample.id +
+      ", " + VIEW_META[state.view].label + " view, Dice " + fmtNum(sample.dice, 3);
+  }
+
+  function renderList(scrollActive) {
+    var listEl = el("sample-list");
+    clearNode(listEl);
+
+    if (state.sorted.length === 0) {
+      var empty = document.createElement("li");
+      empty.className = "rail-empty";
+      empty.textContent = "No samples available.";
+      listEl.appendChild(empty);
+      return;
+    }
+
+    var activeBtn = null;
+    for (var i = 0; i < state.sorted.length; i++) {
+      var s = state.sorted[i];
+      var li = document.createElement("li");
+      li.className = "sample-item";
+
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "sample-btn";
+      btn.setAttribute("data-id", s.id);
+      var isSelected = s.id === state.selectedId;
+      if (isSelected) {
+        btn.setAttribute("aria-current", "true");
+        activeBtn = btn;
+      }
+
+      var rowTop = document.createElement("div");
+      rowTop.className = "sample-row-top";
+
+      var idWrap = document.createElement("span");
+      idWrap.className = "sample-id-wrap";
+
+      var idSpan = document.createElement("span");
+      idSpan.className = "sample-id";
+      idSpan.textContent = String(s.id);
+      idWrap.appendChild(idSpan);
+
+      var flags = safeFlags(s);
+      if (flags.length > 0) {
+        var dot = document.createElement("span");
+        dot.className = "flag-dot";
+        dot.setAttribute("aria-hidden", "true");
+        dot.title = flags.join(", ");
+        var sr = document.createElement("span");
+        sr.className = "sr-only";
+        sr.textContent = "Flags: " + flags.join(", ");
+        idWrap.appendChild(dot);
+        idWrap.appendChild(sr);
+      }
+
+      var primary = document.createElement("span");
+      primary.className = "sample-primary";
+      if (state.sort === "uncertainty") {
+        primary.textContent = "U " + fmtNum(s.uncertainty, 3);
+      } else {
+        primary.textContent = "D " + fmtNum(s.dice, 3);
+      }
+
+      rowTop.appendChild(idWrap);
+      rowTop.appendChild(primary);
+
+      var rowSub = document.createElement("div");
+      rowSub.className = "sample-row-sub";
+
+      var grp = document.createElement("span");
+      grp.className = "sample-group";
+      grp.textContent = s.group ? String(s.group) : "\u2014";
+
+      var meta = document.createElement("span");
+      meta.className = "sample-meta";
+      if (state.sort === "uncertainty") {
+        meta.textContent = "D " + fmtNum(s.dice, 3) + " \u00b7 IoU " + fmtNum(s.iou, 2);
+      } else {
+        meta.textContent = "U " + fmtNum(s.uncertainty, 3) + " \u00b7 IoU " + fmtNum(s.iou, 2);
+      }
+
+      rowSub.appendChild(grp);
+      rowSub.appendChild(meta);
+
+      btn.appendChild(rowTop);
+      btn.appendChild(rowSub);
+
+      (function (sampleId) {
+        btn.addEventListener("click", function () {
+          selectSample(sampleId, false);
+        });
+      })(s.id);
+
+      li.appendChild(btn);
+      listEl.appendChild(li);
+    }
+
+    if (scrollActive && activeBtn) {
+      activeBtn.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function updateActiveRow(scrollActive) {
+    var btns = el("sample-list").querySelectorAll(".sample-btn");
+    for (var i = 0; i < btns.length; i++) {
+      var b = btns[i];
+      if (b.getAttribute("data-id") === state.selectedId) {
+        b.setAttribute("aria-current", "true");
+        if (scrollActive) b.scrollIntoView({ block: "nearest" });
+      } else {
+        b.removeAttribute("aria-current");
+      }
+    }
+  }
+
+  function selectSample(id, scrollActive) {
+    if (state.selectedId === id) return;
+    state.selectedId = id;
+    updateActiveRow(scrollActive);
+    renderSampleDetail();
+  }
+
+  function stepSample(delta) {
+    if (state.sorted.length === 0) return;
+    var idx = currentIndex();
+    var next = idx + delta;
+    if (next < 0) next = 0;
+    if (next >= state.sorted.length) next = state.sorted.length - 1;
+    if (next !== idx) {
+      selectSample(state.sorted[next].id, true);
+    }
+  }
+
+  function setSort(mode) {
+    state.sort = mode;
+    state.sorted = sortSamples(mode);
+    var btns = document.querySelectorAll(".sort-btn");
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].setAttribute("aria-pressed", btns[i].getAttribute("data-sort") === mode ? "true" : "false");
+    }
+    if (state.selectedId === null && state.sorted.length > 0) {
+      state.selectedId = state.sorted[0].id;
+    }
+    renderList(true);
+    renderSampleDetail();
+  }
+
+  function setView(view) {
+    if (!VIEW_META[view]) return;
+    state.view = view;
+    var tabs = document.querySelectorAll(".tab");
+    for (var i = 0; i < tabs.length; i++) {
+      var active = tabs[i].getAttribute("data-view") === view;
+      tabs[i].setAttribute("aria-selected", active ? "true" : "false");
+    }
+    renderLegend();
+    var idx = currentIndex();
+    renderImage(idx >= 0 ? state.sorted[idx] : null);
+    if (idx >= 0) {
+      el("live-status").textContent = VIEW_META[view].label + " view for " + state.sorted[idx].id;
+    }
+  }
+
+  // Bind controls
+  var tabs = document.querySelectorAll(".tab");
+  for (var t = 0; t < tabs.length; t++) {
+    tabs[t].addEventListener("click", function () {
+      setView(this.getAttribute("data-view"));
+    });
+  }
+
+  var sortBtns = document.querySelectorAll(".sort-btn");
+  for (var sb = 0; sb < sortBtns.length; sb++) {
+    sortBtns[sb].addEventListener("click", function () {
+      setSort(this.getAttribute("data-sort"));
+    });
+  }
+
+  el("btn-prev").addEventListener("click", function () { stepSample(-1); });
+  el("btn-next").addEventListener("click", function () { stepSample(1); });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    var tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : "";
+    if (tag === "input" || tag === "textarea" || tag === "select") return;
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      stepSample(-1);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      stepSample(1);
+    }
+  });
+
+  // Initial render
+  setSort("uncertainty");
+})();
+</script>
+</body>
+</html>
