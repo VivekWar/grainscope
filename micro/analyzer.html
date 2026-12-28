@@ -1,0 +1,181 @@
+<style>
+  .analyze-btn, .lab-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 13px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.4;
+    gap: 7px;
+    color: white;
+    background: #09685e;
+    border: 1px solid #09685e;
+    white-space: nowrap;
+    cursor: pointer;
+    text-decoration: none;
+  }
+  .lab-action.secondary { background: white; color: var(--teal); border-color: var(--teal-border); }
+  .analyze-btn:hover, .lab-action:hover {background: var(--teal-hover); color: white;}
+  .lab-action:disabled {opacity: .55; cursor: wait;}
+  #lab {
+    width: min(740px, 94vw);
+    max-height: 93dvh;
+    padding: 0;
+    color: var(--ink);
+    border-radius: 15px;
+    border: 1px solid var(--line);
+    box-shadow: 0 22px 80px #03161e42;
+  }
+  #lab::backdrop {background: #091b21a8; backdrop-filter: blur(4px);}
+  .lab-head,.lab-row,.lab-choices { display: flex; align-items: center; gap: 10px; }
+  .lab-head {justify-content: space-between; border-bottom: 1px solid var(--line); padding: 14px 20px;}
+  .lab-head h2 {margin: 0; font-size: 18px; letter-spacing: -.03em;}
+  .lab-main { padding: 16px 20px 20px; }
+  .lab-choices {flex-wrap: wrap; margin-top: 14px;}
+  .lab-choices small,.lab-main p { color: var(--ink-3); font-size: 12.5px; line-height: 1.55; margin: 0; }
+  .lab-main #lab-status {margin-top: 14px; color: var(--teal-hover); font-weight: 550; overflow-wrap: anywhere;}
+  .lab-main #lab-status:empty {margin: 0;}
+  .lab-main #lab-status[data-error] {color: var(--coral-ink);}
+  #lab-image {display: block; width: 100%; object-fit: contain; max-height: 45dvh; background: var(--stage); border-radius: 6px;}
+  .lab-row {flex-wrap: wrap; margin: 14px 0 8px; gap: 6px;}
+  .lab-row .tool-btn {height: 30px;}
+  #lab-metrics {display: grid; grid-template-columns: repeat(4,1fr); gap: 10px; margin: 12px 0;}
+  #lab-metrics dt {font-size: 12px; color: var(--ink-3);}
+  #lab-metrics dd {font: 600 18px var(--mono); margin: 5px 0 0;}
+  @media (max-width: 640px) {
+    #lab-metrics {grid-template-columns: repeat(2,1fr);}
+    .lab-main,.lab-head { padding: 12px; }
+    .lab-row .tool-btn {padding: 0 7px;}
+    .lab-action,.analyze-btn {padding: 8px 10px;}
+  }
+</style>
+<dialog id="lab" aria-labelledby="lab-title">
+  <div class="lab-head">
+    <h2 id="lab-title">Analyze a micrograph</h2>
+    <button type="button" class="tool-btn" id="lab-close" aria-label="Close analysis">Close</button>
+  </div>
+  <div class="lab-main">
+    <p>Use an 8-bit steel micrograph. Processing stays on this computer. The server keeps no copy and your results stay separate from the benchmark.</p>
+    <div class="lab-choices">
+      <input type="file" id="lab-file" accept=".png,.tif,.tiff,.jpg,.jpeg" hidden>
+      <button type="button" id="lab-pick" class="lab-action">Choose image</button>
+      <button type="button" id="lab-try" class="lab-action secondary">Try current sample</button>
+      <small>PNG, TIFF or JPEG · up to 8 MiB and 2 MP</small>
+    </div>
+    <p id="lab-status" role="status"></p>
+    <div id="lab-results" hidden>
+      <div class="lab-row" role="group" aria-label="Analysis layer">
+        <button type="button" class="tool-btn" data-layer="raw">Original</button>
+        <button type="button" class="tool-btn" data-layer="mask">Mask</button>
+        <button type="button" class="tool-btn" data-layer="pred">Prediction</button>
+        <button type="button" class="tool-btn" data-layer="counted">Counted</button>
+      </div>
+      <img id="lab-image" alt="Micrograph analysis">
+      <dl id="lab-metrics">
+        <div><dt>Screened regions</dt><dd id="lab-count"></dd></div>
+        <div><dt>Raw regions</dt><dd id="lab-raw"></dd></div>
+        <div><dt>Foreground</dt><dd id="lab-area"></dd></div>
+        <div><dt>Median diameter</dt><dd id="lab-diam"></dd></div>
+      </dl>
+      <p>Each yellow dot marks a screened region. Touching particles can merge. Diameter excludes regions that touch the border.</p>
+      <div class="lab-choices">
+        <a class="lab-action" id="lab-regions" download="screened-regions.csv">Regions CSV</a>
+        <a class="lab-action secondary" id="lab-mask" download="mask.png">Mask PNG</a>
+        <a class="lab-action secondary" id="lab-overlay" download="counted.png">Overlay PNG</a>
+      </div>
+    </div>
+  </div>
+</dialog>
+<script>
+(() => {
+  const byId = id => document.getElementById(id);
+  const dialog = byId("lab"), file = byId("lab-file"), output = byId("lab-results");
+  const status = byId("lab-status"), picture = byId("lab-image");
+  const pick = byId("lab-pick"), demo = byId("lab-try");
+  const layers = dialog.querySelectorAll("[data-layer]");
+  const trigger = byId("btn-analyze");
+  let images, csvURL, pending;
+  trigger.hidden = false;
+  trigger.onclick = () => dialog.showModal();
+  byId("lab-close").onclick = () => dialog.close();
+  function clear() {
+    if (csvURL) URL.revokeObjectURL(csvURL);
+    images = csvURL = null;
+    picture.removeAttribute("src");
+    dialog.querySelectorAll("a").forEach(a => a.removeAttribute("href"));
+    output.hidden = true;
+    status.textContent = "";
+    status.removeAttribute("data-error");
+  }
+  dialog.addEventListener("close", () => {
+    if (pending) pending.abort();
+    clear();
+  });
+  function layer(key) {
+    picture.src = images[key];
+    for (const b of layers) {
+      const show = key === b.dataset.layer;
+      b.setAttribute("aria-pressed", String(show));
+      if (show) picture.alt = b.textContent + " micrograph";
+    }
+  }
+  for (const b of layers) b.onclick = () => layer(b.dataset.layer);
+  async function analyze(source) {
+    if (pending) return;
+    clear();
+    const controller = new AbortController();
+    pending = controller;
+    const signal = controller.signal;
+    pick.disabled = demo.disabled = true;
+    status.textContent = "Running U-Net on this computer…";
+    try {
+      let name = source?.name;
+      if (!source) {
+        const raw = byId("img-base");
+        name = byId("cur-id").textContent;
+        const response = await fetch(raw.src, {signal});
+        if (!response.ok) throw new Error("The sample is unavailable.");
+        source = await response.blob();
+      }
+      if (!source.size || source.size > 8388608) throw new Error("Choose a nonempty image up to 8 MiB.");
+      const response = await fetch("/analyze", {
+        method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: source, signal
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not analyze this image.");
+      if (signal.aborted) return;
+      const m = result.metrics;
+      images = result.images;
+      const flags = m.quality.flags.map(f => f.replaceAll("_", " "));
+      status.textContent = name + (flags.length ? " · Check image quality — " + flags.join(", ") : "");
+      byId("lab-count").textContent = m.screened_count;
+      byId("lab-raw").textContent = m.count;
+      byId("lab-area").textContent = (100*m.area_fraction).toFixed(1) + "%";
+      const d = m.screened.median_diameter_px;
+      byId("lab-diam").textContent = d == null ? "—" : d.toFixed(1) + " px";
+      csvURL = URL.createObjectURL(new Blob([result.regions], {type: "text/csv;charset=utf-8"}));
+      byId("lab-regions").href = csvURL;
+      byId("lab-overlay").href = images.counted;
+      byId("lab-mask").href = images.mask;
+      layer("counted");
+      output.hidden = false;
+    } catch (e) {
+      if (signal.aborted) return;
+      status.setAttribute("data-error", "");
+      status.textContent = e instanceof TypeError || e instanceof SyntaxError ? "Could not reach the local model. Restart make view." : e.message;
+    } finally {
+      pick.disabled = demo.disabled = false;
+      pending = null;
+    }
+  }
+  demo.onclick = () => analyze(null);
+  pick.onclick = () => file.click();
+  file.onchange = () => {
+    const selected = file.files[0];
+    file.value = "";
+    if (selected) analyze(selected);
+  };
+})();
+</script>

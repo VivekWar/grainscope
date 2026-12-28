@@ -6,9 +6,11 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from scipy import ndimage as ndi
 from torch import nn
 from torch.nn import functional as F
 
+from .counting import tune_counts
 from .dataset import load
 
 
@@ -24,9 +26,10 @@ def block(ch_in, ch_out):
 
 
 class UNet(nn.Module):
-    def __init__(self):
+    def __init__(self, channels=1):
         super().__init__()
-        self.enc1, self.enc2, self.enc3 = block(1, 8), block(8, 16), block(16, 32)
+        self.channels = channels
+        self.enc1, self.enc2, self.enc3 = block(channels, 8), block(8, 16), block(16, 32)
         self.bridge = block(32, 64)
         self.dec3, self.dec2, self.dec1 = block(96, 32), block(48, 16), block(24, 8)
         self.head = nn.Conv2d(8, 1, 1)
@@ -46,6 +49,22 @@ def normalize(image):
     return ((image - image.mean()) / max(float(image.std()), 0.02)).clip(-4, 4)
 
 
+def features(image, channels=3):
+    """Keep frame intensity and expose shading-corrected texture at two scales."""
+    frame = normalize(np.asarray(image, dtype=np.float32))
+    if channels == 1:
+        return frame[None]
+    if channels != 3:
+        raise ValueError("Expected one or three input channels")
+    # Compute these before cropping, so tile edges do not become image features.
+    detail = ndi.gaussian_filter(frame, 0.7)
+    fine = normalize(detail - ndi.gaussian_filter(frame, 3))
+    background = ndi.uniform_filter(frame, 49)
+    variance = ndi.uniform_filter(frame**2, 49) - background**2
+    contrast = (detail - background) / np.sqrt(np.maximum(variance, 0) + 0.04)
+    return np.stack([frame, fine, contrast.clip(-4, 4)])
+
+
 def loss(logits, target):
     probs = logits.sigmoid()
     axes = (1, 2, 3)
@@ -57,21 +76,41 @@ def minibatch(data, ids, rng, size=128):
     crops = []
     for index in ids:
         image, mask = data[index]
-        y, x = (rng.integers(0, n - size + 1) for n in image.shape)
-        pair = np.stack([a[y : y + size, x : x + size] for a in (image, mask)])
+        y, x = (rng.integers(0, n - size + 1) for n in mask.shape)
+        channels = image[None] if image.ndim == 2 else image
+        cut = np.s_[:, y : y + size, x : x + size]
+        pair = np.concatenate((channels[cut], mask[None][cut]))
         if rng.random() < 0.5:
             pair = pair[:, :, ::-1]
         if rng.random() < 0.5:
             pair = pair[:, ::-1]
         crops.append(np.rot90(pair, rng.integers(4), axes=(1, 2)))
     batch = torch.from_numpy(np.stack(crops)).float()
-    return batch[:, :1].contiguous(), batch[:, 1:]
+    return batch[:, :-1].contiguous(), batch[:, -1:]
 
 
 @torch.inference_mode()
-def predict(net, image):
-    x = torch.from_numpy(normalize(image))[None, None]
-    return net(x).sigmoid()[0, 0].numpy()
+def predict(net, image, *, flips=False):
+    """Average registered probabilities, undoing each flip before aggregation."""
+    planes = features(image, net.channels)
+    first = forward_frame(net, planes)
+    if not flips:
+        return first
+    views = [first]
+    for axes in ((0,), (1,), (0, 1)):
+        reflected = np.flip(planes, tuple(i + 1 for i in axes)).copy()
+        views.append(np.flip(forward_frame(net, reflected), axes))
+    return np.mean(views, axis=0)
+
+
+@torch.inference_mode()
+def forward_frame(net, channels):
+    x = torch.from_numpy(channels)[None]
+    h, w = x.shape[-2:]
+    if net.channels == 3:
+        # Keep the decoder on a consistent 8-pixel lattice for odd-sized inputs.
+        x = F.pad(x, (0, (-w) % 8, 0, (-h) % 8), mode="replicate")
+    return net(x).sigmoid()[0, 0, :h, :w].numpy()
 
 
 def score(pred, truth):
@@ -86,7 +125,7 @@ def score(pred, truth):
     )
 
 
-def train(rows, out, epochs=16, seed=2027):
+def train(rows, out, epochs=32, seed=2027):
     torch.manual_seed(seed)
     torch.set_num_threads(4)
     rng = np.random.default_rng(seed)
@@ -98,9 +137,9 @@ def train(rows, out, epochs=16, seed=2027):
         or {r.specimen for r in train_rows} & {r.specimen for r in val_rows}
     ):
         raise ValueError("Need nonempty, specimen-disjoint training and validation sets")
-    data = [(normalize(im), mask) for _, im, mask in load(train_rows)]
-    val = [(im, mask.astype(bool)) for _, im, mask in load(val_rows)]
-    net = UNet().to(memory_format=torch.channels_last)
+    data = [(features(im), mask) for _, im, mask in load(train_rows)]
+    val = [(features(im), mask.astype(bool)) for _, im, mask in load(val_rows)]
+    net = UNet(channels=3).to(memory_format=torch.channels_last)
     optimizer = torch.optim.AdamW(net.parameters(), lr=0.002)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, epochs, eta_min=0.0002)
     best = -1.0
@@ -108,7 +147,7 @@ def train(rows, out, epochs=16, seed=2027):
     out.mkdir(parents=True, exist_ok=True)
     thresholds = (0.3, 0.4, 0.5, 0.6, 0.7)
     with (out / "history.csv").open("w", newline="") as fh:
-        log = csv.writer(fh)
+        log = csv.writer(fh, lineterminator="\n")
         log.writerow(["epoch", "loss", "val_dice", "threshold"])
         for epoch in range(1, epochs + 1):
             start = time.monotonic()
@@ -126,7 +165,7 @@ def train(rows, out, epochs=16, seed=2027):
             net.eval()
             scores = []
             for image, truth in val:
-                p = predict(net, image)
+                p = forward_frame(net, image)
                 scores.append([score(p >= t, truth)[0] for t in thresholds])
             means = np.mean(scores, axis=0)
             threshold = thresholds[int(means.argmax())]
@@ -136,6 +175,7 @@ def train(rows, out, epochs=16, seed=2027):
                 torch.save(
                     {
                         "model": net.state_dict(),
+                        "channels": net.channels,
                         "threshold": threshold,
                         "epoch": epoch,
                         "seed": seed,
@@ -151,12 +191,39 @@ def train(rows, out, epochs=16, seed=2027):
                 f"Epoch {epoch}/{epochs} · validation Dice {dice:.4f} · {time.monotonic() - start:.1f}s",
                 flush=True,
             )
-    return best
+    return calibrate(out, val_rows)["val_dice"]
+
+
+def calibrate(out, val_rows):
+    """Freeze inference settings in the checkpoint before opening any test masks."""
+    path = Path(out) / "model.pt"
+    net, state = restore(path)
+    if [r.id for r in val_rows] != state["val_ids"] or any(r.split != "val" for r in val_rows):
+        raise ValueError("Calibration requires the checkpoint's validation partition")
+    threshold = state["threshold"]
+    val = [(predict(net, im, flips=True), mask.astype(bool)) for _, im, mask in load(val_rows)]
+    chosen, grid = tune_counts(val, threshold)
+    state.update(
+        flips=True,
+        single_view_val_dice=state.get("single_view_val_dice", state["val_dice"]),
+        val_dice=float(np.mean([score(p >= threshold, truth)[0] for p, truth in val])),
+        count_rule={k: chosen[k] for k in ("low", "peak", "area")},
+        val_count_mae=chosen["mae"],
+        val_region_f1=chosen["f1"],
+    )
+    with (path.parent / "calibration.csv").open("w", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=grid[0].keys(), lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(grid)
+    tmp = path.with_suffix(".tmp")
+    torch.save(dict(model=net.state_dict(), **state), tmp)
+    tmp.replace(path)
+    return state
 
 
 def restore(path):
     torch.set_num_threads(4)
     state = torch.load(path, weights_only=True, map_location="cpu")
-    model = UNet().to(memory_format=torch.channels_last)
+    model = UNet(state.get("channels", 1)).to(memory_format=torch.channels_last)
     model.load_state_dict(state.pop("model"))
     return model.eval(), state

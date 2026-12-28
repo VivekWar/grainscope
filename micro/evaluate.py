@@ -9,6 +9,7 @@ from PIL import Image
 from scipy import ndimage as ndi
 from skimage.filters import threshold_otsu
 
+from .counting import Rule, components, matched_regions, region_f1, screen
 from .dataset import load
 from .measure import measure
 from .model import predict, restore, score
@@ -41,28 +42,53 @@ def baseline(image, method):
     return residual > threshold_otsu(residual)
 
 
-def segment(net, image, threshold, pixel_um=None):
-    p = predict(net, image)
-    mask = p >= threshold
-    labels, _ = ndi.label(mask, structure=np.ones((3, 3), np.uint8))
+def segment(net, image, state, pixel_um=None):
+    p = predict(net, image, flips=state.get("flips", False))
+    mask = p >= state["threshold"]
+    labels, _ = components(mask)
     metrics = measure(labels, pixel_um)
     # A review priority, not a calibrated probability of model error.
     metrics["uncertainty"] = float((4 * p * (1 - p)).mean())
-    return mask, metrics
+    rule = state.get("count_rule")
+    counted = screen(p, Rule(**rule)) if rule else labels
+    metrics["screened_count"] = int(counted.max())
+    return mask, metrics, counted
 
 
-def save_views(folder, key, image, mask, truth=None):
+def count_overlay(raw, counted):
+    """Place one dot per retained region, inside its outline even for concave shapes."""
+    view = np.stack([raw] * 3, axis=-1)
+    mask = counted > 0
+    view[ndi.binary_dilation(mask) ^ ndi.binary_erosion(mask)] = [20, 184, 166]
+    dots = np.zeros_like(mask)
+    for index, box in enumerate(ndi.find_objects(counted), start=1):
+        if box is None:
+            continue
+        y, x = np.nonzero(counted[box] == index)
+        closest = ((y - y.mean()) ** 2 + (x - x.mean()) ** 2).argmin()
+        dots[box][y[closest], x[closest]] = True
+    view[ndi.binary_dilation(dots)] = [255, 214, 55]
+    return view
+
+
+def render_views(image, mask, truth=None, counted=None):
     raw = np.rint(image * 255).astype("uint8")
     pred = np.stack([raw] * 3, axis=-1)
     pred[ndi.binary_dilation(mask) ^ ndi.binary_erosion(mask)] = [20, 184, 166]
     views = dict(raw=raw, pred=pred)
+    if counted is not None:
+        views["counted"] = count_overlay(raw, counted)
     if truth is not None:
         errors = np.stack([raw] * 3, axis=-1)
         errors[mask & ~truth] = [220, 91, 76]
         errors[truth & ~mask] = [245, 174, 36]
         views.update(truth=truth.astype("uint8") * 255, errors=errors)
+    return views
+
+
+def save_views(folder, key, image, mask, truth=None, counted=None):
     paths = {}
-    for view, arr in views.items():
+    for view, arr in render_views(image, mask, truth, counted).items():
         name = f"{key}-{view}.png"
         Image.fromarray(arr).save(folder / name, compress_level=2)
         paths[view] = name
@@ -107,19 +133,25 @@ def registration_trial(image, seed):
     }
 
 
-def select_area_cutoff(model, threshold, val):
-    """Secondary count-only experiment. Never change the pixel prediction."""
-    cutoffs = (1, 2, 4, 8, 16, 32, 64)
-    errors = {c: [] for c in cutoffs}
-    for image, target in val:
-        mask = predict(model, image) >= threshold
-        labels, _ = ndi.label(mask, structure=np.ones((3, 3), np.uint8))
-        _, ref_count = ndi.label(target, structure=np.ones((3, 3), np.uint8))
-        areas = np.bincount(labels.ravel())[1:]
-        for c in cutoffs:
-            errors[c].append(abs(int(np.count_nonzero(areas >= c)) - ref_count))
-    means = {k: float(np.mean(v)) for k, v in errors.items()}
-    return min(means, key=means.get), means
+def frozen_comparison(results):
+    """Compare only like-for-like images, specimens and annotation targets."""
+    path = Path(__file__).resolve().parents[1] / "benchmarks/v1/test.csv"
+    if not path.is_file():
+        return {}
+    with path.open() as fh:
+        original = {row["id"]: row for row in csv.DictReader(fh)}
+    if set(original) != {row["id"] for row in results}:
+        return {}
+    errors = []
+    for row in results:
+        old = original[row["id"]]
+        if old["group"] != row["group"] or int(old["reference_count"]) != row["reference_count"]:
+            return {}
+        errors.append(abs(int(old["screened_count"]) - row["reference_count"]))
+    return {
+        "baseline_count_mae": float(np.mean(errors)),
+        "baseline_model_dice": float(np.mean([float(r["dice"]) for r in original.values()])),
+    }
 
 
 def evaluate(rows, info, out):
@@ -136,18 +168,26 @@ def evaluate(rows, info, out):
         b: float(np.mean([score(baseline(im, b), m)[0] for im, m in val])) for b in baselines
     }
     chosen = max(val_scores, key=val_scores.get)
-    cutoff, val_mae = select_area_cutoff(model, state["threshold"], val)
+    if "count_rule" not in state:
+        raise ValueError("Use a calibrated checkpoint. Run python -m micro train first.")
     test_rows = [r for r in rows if r.split == "test"]
     results, samples, trials = [], [], []
     for row, image, mask in load(test_rows):
         truth = mask.astype(bool)
-        pred, measures = segment(model, image, state["threshold"])
+        pred, measures, counted = segment(model, image, state)
         dice, iou = score(pred, truth)
         base = {b + "_dice": score(baseline(image, b), truth)[0] for b in baselines}
-        reference_count = ndi.label(truth, structure=np.ones((3, 3), np.uint8))[1]
-        particles = measures.pop("particles")
-        measures["screened_count"] = sum(p["area_px"] >= cutoff for p in particles)
-        measures["cutoff_px"] = cutoff
+        reference, reference_count = components(truth)
+        hits = int(matched_regions(counted, reference).sum())
+        measures.pop("particles")
+        measures["cutoff_px"] = state["count_rule"]["area"]
+        measures["count_error"] = measures["screened_count"] - reference_count
+        measures["matched"] = hits
+        measures["unmatched_prediction"] = measures["screened_count"] - hits
+        measures["unmatched_reference"] = reference_count - hits
+        measures["region_f1"] = region_f1(hits, measures["screened_count"], reference_count)
+        raw_hits = int(matched_regions(components(pred)[0], reference).sum())
+        measures["raw_region_f1"] = region_f1(raw_hits, measures["count"], reference_count)
         record = dict(
             id=row.id,
             group=f"Specimen {row.specimen}",
@@ -163,7 +203,7 @@ def evaluate(rows, info, out):
             dict(
                 **record,
                 flags=info["images"][row.id]["flags"],
-                **save_views(folder, row.id, image, pred, truth),
+                **save_views(folder, row.id, image, pred, truth, counted),
             )
         )
         trials.append(dict(id=row.id, **registration_trial(image, 2027 + len(trials))))
@@ -194,8 +234,15 @@ def evaluate(rows, info, out):
         region_count_mae=float(
             np.mean([abs(r["count"] - r["reference_count"]) for r in results])
         ),
-        count_cutoff_px=cutoff,
-        validation_count_mae=val_mae,
+        count_cutoff_px=state["count_rule"]["area"],
+        count_rule=state["count_rule"],
+        validation_count_mae=state["val_count_mae"],
+        validation_region_f1=state["val_region_f1"],
+        single_view_val_dice=state["single_view_val_dice"],
+        flips=state["flips"],
+        region_f1=avg("region_f1"),
+        raw_region_f1=avg("raw_region_f1"),
+        **frozen_comparison(results),
         screened_count_mae=float(
             np.mean([abs(r["screened_count"] - r["reference_count"]) for r in results])
         ),

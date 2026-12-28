@@ -17,4 +17,4 @@ benchmark:
 	.venv/bin/python -m micro benchmark
 
 view:
-	.venv/bin/python -m http.server 8093 --bind 127.0.0.1 --directory runs/review
+	.venv/bin/python -m micro view

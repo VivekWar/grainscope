@@ -7,34 +7,21 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from .analysis import REGION_FIELDS, analyze_frame, read_frame
 from .dataset import catalog, inspect, prepare
-from .evaluate import evaluate, partition_guard, save_csv, save_views, segment
+from .evaluate import evaluate, partition_guard, save_csv, save_views
 from .model import restore, train
-from .quality import audit
 
 
 def analyze(path, checkpoint, folder, pixel_um):
-    with Image.open(path) as source:
-        if source.mode not in ("L", "RGB", "RGBA"):
-            raise ValueError("Supply an 8-bit grayscale or RGB image")
-        image = np.asarray(source.convert("L"), dtype=np.float32) / 255
-    if min(image.shape) < 16:
-        raise ValueError("Both sides must be at least 16 pixels")
-    qc = audit({"input": image}, {"input": "new"}, {"input": "new"})["images"]["input"]
-    if "flat" in qc["flags"]:
-        raise ValueError("Flat frame. No meaningful segmentation is possible.")
-    net, state = restore(checkpoint)
-    mask, metrics = segment(net, image, state["threshold"], pixel_um)
-    particles = metrics.pop("particles")
+    image = read_frame(path)
+    mask, counted, metrics, raw, screened = analyze_frame(image, *restore(checkpoint), pixel_um)
     folder.mkdir(exist_ok=True, parents=True)
     Image.fromarray(mask.astype("uint8") * 255).save(folder / "mask.png")
-    save_views(folder, "image", image, mask)
-    save_csv(
-        folder / "regions.csv",
-        particles,
-        ["id", "area_px", "x", "y", "border", "diameter_px", "diameter_um"],
-    )
-    metrics.update(pixel_um=pixel_um, quality=qc, threshold=state["threshold"])
+    save_views(folder, "image", image, mask, counted=counted)
+    np.save(folder / "counted-labels.npy", counted, allow_pickle=False)
+    save_csv(folder / "regions.csv", raw, REGION_FIELDS)
+    save_csv(folder / "counted-regions.csv", screened, REGION_FIELDS)
     (folder / "measurements.json").write_text(
         json.dumps(metrics, indent=2, allow_nan=False) + "\n"
     )
@@ -49,13 +36,20 @@ def main():
         cmd.add_parser(name)
     for name in ("train", "demo"):
         sub = cmd.add_parser(name)
-        sub.add_argument("--epochs", type=int, default=16)
+        sub.add_argument("--epochs", type=int, default=32)
+    sub = cmd.add_parser("view")
+    sub.add_argument("--port", type=int, default=8093)
     sub = cmd.add_parser("analyze")
     sub.add_argument("image", type=Path)
     sub.add_argument("--pixel-um", type=float)
     args = parser.parse_args()
     out = args.out
     out.mkdir(exist_ok=True, parents=True)
+    if args.cmd == "view":
+        from .server import serve
+
+        serve(out, args.port)
+        return
     if args.cmd == "analyze":
         report = analyze(
             args.image, out / "model.pt", out / "analysis" / args.image.stem, args.pixel_um

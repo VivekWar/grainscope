@@ -1,12 +1,12 @@
 # GrainScope
 
-GrainScope segments steel micrographs, measures connected regions and helps a reviewer find errors. The experiment trains a small U-Net on a CPU. A separate registration module aligns overlapping microscope tiles.
+GrainScope segments ultrahigh-carbon steel micrographs and helps reviewers check which foreground regions the model counted. It runs a small PyTorch U-Net locally on the CPU. A separate registration module aligns overlapping microscopy tiles.
 
-**On 36 images from six held-out specimens, the U-Net achieved mean Dice 0.725 versus 0.438 for local thresholding.** Counting remains exploratory. The masks identify foreground regions and do not assign individual particle identities.
+**On 36 images from six specimens, the new model reached 0.752 mean Dice and reduced mean absolute count error by 6.3% compared with the previous version.** The reference masks label foreground pixels. They cannot establish how many physical particles are in a touching cluster.
 
 ## Run locally
 
-Install uv, curl and Make. From this directory, run the following with Python 3.12.
+Install uv, curl and Make. Use Python 3.12 and run these commands from the repository root.
 
 ```sh
 make demo
@@ -14,19 +14,34 @@ make test
 make view
 ```
 
-The first command creates a virtual environment, downloads and checks the data, audits all frames, trains for 16 epochs and generates the review report. No API keys are required. The dataset archive is about 208 MB. A GPU is optional and the supplied training path uses the CPU.
+The first command prepares the environment, downloads and verifies the data, audits all 550 images, trains for 32 epochs, calibrates the count rule and builds the report. The archive is about 208 MB. No API keys or GPU are required. If the checkpoint and report already exist, run only `make view`.
 
-Open [GrainScope](http://127.0.0.1:8093/) while the server runs or open `runs/review/index.html` directly. The report is self-contained within the review directory. Switch between the original frame, prediction, reference and errors. Coral marks false positives and amber marks missed pixels. Sort by uncertainty to prioritize review, or by lowest Dice when a reference exists.
+Open [GrainScope](http://127.0.0.1:8093/).
 
-For a cached run, `make audit` checks the splits and `make benchmark` rebuilds the report from `runs/model.pt`. Training is reproducible with the recorded seed, though floating point details may differ across systems. The raw archive, checkpoint and generated images stay local.
+1. Select **Count error** to start with the largest discrepancy. The first image in this run, A_micrograph517, has 215 counted regions and 449 reference regions.
+2. Drag the divider in **Counted** to compare the original image with screened outlines and yellow center markers. Double-click to zoom, then drag to pan. **Errors** highlights extra pixels in coral and missed pixels in amber.
+3. Choose **Analyze image** and **Try current sample** to run the same model without passing in any reference data. Alternatively, choose a local 8-bit PNG, JPEG or TIFF. Download the binary mask, counted overlay or screened region CSV.
+4. Use the sample list’s **CSV** button to export the whole benchmark in the current sort order. Uploaded frames stay separate.
 
-## Analyze another image
+The viewer binds to loopback, processes one image at a time in memory and writes no uploaded files to disk. The web limit is 8 MiB, two million pixels and 16–4096 pixels per side. Use comparable steel micrographs at a similar magnification. The analysis uses the first frame of a multi-page image. No width or scale is inferred from the filename.
+
+Opening `runs/review/index.html` directly supports offline review with the adjacent PNG files. The live analyzer requires `make view`. With a cached model, `make audit` checks data quality and `make benchmark` rebuilds the report. Restart the server after rebuilding.
+
+## Analyze another image from the command line
 
 ```sh
 .venv/bin/python -m micro analyze sample.tif
 ```
 
-Use an 8-bit grayscale or RGB image from a comparable microscope setup. Supply `--pixel-um` only with a known calibration in micrometers per pixel. The command writes a binary mask, outline image, measurements JSON and a per-region CSV under `runs/analysis/sample/`. It rejects flat frames. The region count includes border objects. The median area-equivalent diameter excludes them. The optional physical units assume square pixels.
+The CLI writes to `runs/analysis/sample/`. It rejects flat frames. Include `--pixel-um` only when you have a verified calibration in micrometers per pixel. Physical dimensions assume square pixels.
+
+| Output | Meaning |
+|---|---|
+| `mask.png`, `image-pred.png`, `regions.csv` | Binary segmentation, outline and raw connected regions |
+| `image-counted.png`, `counted-labels.npy`, `counted-regions.csv` | Screened overlay and integer region map with IDs matching the CSV |
+| `measurements.json` | Quality flags, thresholds, raw and screened measurements |
+
+Counts include regions touching the image border. Median area-equivalent diameter excludes those regions. Screening uses a separate probability threshold, so its region boundaries can differ from the binary segmentation.
 
 ## Evaluation
 
@@ -40,22 +55,32 @@ The original A split has 22 known specimen IDs in more than one partition, inclu
 | Validation | 5 | 34 |
 | Test | 6 | 36 |
 
-The model sees two random 128 × 128 crops per training frame per epoch, with flips and quarter turns. The loss combines binary cross entropy and soft Dice. Full-frame validation selected epoch 15 and a probability threshold of 0.6. The baseline comparison used Otsu on the full image or on the residual after Gaussian background subtraction. Validation selected the latter. No test images were used for training or threshold selection. One source training example inspected to understand the label format was reassigned to the specimen-level test partition.
+The U-Net receives normalized intensity, a fine-scale difference of Gaussians and local contrast corrected for background variation. Each epoch uses two random 128 × 128 crops per training image with flips and quarter turns. The loss combines binary cross entropy and soft Dice. Full-frame validation selected epoch 31 and a segmentation threshold of 0.4. Averaging four aligned probability maps from the original and its horizontal, vertical and combined reflections raised validation Dice from 0.768 to 0.775. This costs four network passes per image.
 
-| Test measure | Result |
-|---|---:|
-| Global Otsu mean Dice | 0.408 |
-| Local Otsu mean Dice | 0.438 |
-| U-Net mean Dice | 0.725 |
-| U-Net mean IoU | 0.584 |
-| U-Net Dice averaged equally over specimens | 0.711 |
-| Mean absolute foreground area error | 2.11 percentage points |
+The model and count rule were selected on validation data. The test specimens were excluded from fitting, but their earlier results informed the project direction. One image inspected to understand the label format was also reassigned to the new test partition. Treat this as a repeated internal comparison on six specimens. Performance in other labs is unknown.
 
-The U-Net beat local Otsu on 34 of 36 images. Average Dice varied from 0.556 to 0.816 across specimens. These six specimens support a small internal comparison. Generalization to other laboratories remains untested. The review score averages `4p(1-p)` over pixels and is a prioritization heuristic, not a calibrated error probability.
+| Test measure | [V1](benchmarks/v1/summary.json) | [Current](benchmarks/summary.json) |
+|---|---:|---:|
+| Mean Dice | 0.725 | **0.752** |
+| Mean IoU | 0.584 | **0.618** |
+| Dice averaged equally over specimens | 0.711 | **0.739** |
+| Mean absolute foreground area error | 2.11 pp | **1.80 pp** |
+| Raw count MAE, regions per image | 139.11 | **100.14** |
+| Screened count MAE, regions per image | 71.94 | **67.44** |
 
-**Region counts.** The raw mean absolute error was 139.1 connected regions per frame. After seeing the raw error, a secondary analysis selected a 32-pixel minimum area on validation from the powers of two from 1 through 64. It reduced test count error to 71.9 regions per frame. Both counts are visible in the report. The filter leaves the reported pixel scores unchanged. Touching particles can merge, small objects can disappear and one fragmented particle can contribute several regions. Use the output for visual review.
+Global Otsu scored 0.408 mean Dice. Subtracting a Gaussian background before Otsu scored 0.438 and was the stronger baseline on validation. The current U-Net beat this local baseline on 34 of 36 test frames and improved over V1 on 30 of 36 frames. Mean Dice rose on all six specimens. The uncertainty sort uses mean `4p(1-p)` over pixels as a review heuristic.
 
-[Per-frame results](benchmarks/test.csv) · [Training history](benchmarks/history.csv) · [Full metrics](benchmarks/summary.json)
+### Counting and localization
+
+Label 8-connected regions where the averaged probability reaches 0.20. Keep regions with at least 24 pixels and a peak probability of at least 0.75. A yellow marker is placed at the region pixel nearest its centroid. The same settings are saved in the checkpoint for the browser and CLI.
+
+A good count alone can hide false detections that cancel out missed regions. To measure location, a predicted region matches an annotated one only if their mask IoU is strictly greater than 0.5. For disjoint regions this is one-to-one. Per-image region F1 is twice the number of matches divided by the sum of both counts, or 1 for two empty maps. Screening raised mean region F1 from **0.589 to 0.686** on the current model.
+
+The [validation grid](benchmarks/calibration.csv) scores minimum areas, foreground thresholds and peak confidence thresholds. Among rules within 5% of the lowest validation count MAE, the selection favors higher region F1. On validation the best count-only rule had MAE 67.12 and F1 0.687. The chosen rule had MAE 70.09 and F1 0.695.
+
+Absolute count error improved over V1 on 23 of 36 test images. By specimen, count MAE improved on four of six and worsened on specimens 16 and 27. For A_micrograph517, 161 regions matched, 54 predictions had no match and 288 reference regions had no match. The net error was −234. Use the overlays to inspect touching, fragmented or very small regions before interpreting the count.
+
+[Per-frame results](benchmarks/test.csv) · [Previous results](benchmarks/v1/test.csv) · [Training history](benchmarks/history.csv) · [Full metrics](benchmarks/summary.json)
 
 ## Tile registration
 
